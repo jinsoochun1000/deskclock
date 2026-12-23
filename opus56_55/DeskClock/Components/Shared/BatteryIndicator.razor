@@ -1,0 +1,44 @@
+@implements IDisposable
+
+@* 배터리 잔량과 충전 상태 (구석에 작게 표시) *@
+<span class="battery">@Text</span>
+
+@code {
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        try { Battery.Default.BatteryInfoChanged += OnChanged; } catch { /* 배터리 정보를 지원하지 않는 환경 */ }
+    }
+
+    private void OnChanged(object? sender, BatteryInfoChangedEventArgs e)
+    {
+        if (!_disposed) _ = InvokeAsync(StateHasChanged);
+    }
+
+    private string Text
+    {
+        get
+        {
+            try
+            {
+                var level = Battery.Default.ChargeLevel;
+                if (level < 0) return "";
+                var state = Battery.Default.State switch
+                {
+                    BatteryState.Charging => " · 충전 중",
+                    BatteryState.Full => " · 완충",
+                    _ => ""
+                };
+                return $"배터리 {(int)Math.Round(level * 100)}%{state}";
+            }
+            catch { return ""; }
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        try { Battery.Default.BatteryInfoChanged -= OnChanged; } catch { }
+    }
+}

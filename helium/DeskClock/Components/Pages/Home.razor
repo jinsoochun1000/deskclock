@@ -1,0 +1,272 @@
+@page "/"
+@using System.Globalization
+@using DeskClock.Application.Interfaces
+@using DeskClock.Domain.Models
+@using DeskClock.Domain.Services
+@inject IDeviceInfoService DeviceInfoService
+@implements IAsyncDisposable
+
+<div class="desk-clock-root" style="@BurnInShiftStyle">
+    <!-- 상단 영역 (약 36%): 시간, 날짜, 배터리 -->
+    <section class="clock-section">
+        <div class="clock-top-meta">
+            <span class="date-text">@_now.ToString("yyyy-MM-dd (ddd)", KoreanCulture)</span>
+            <span class="battery-badge @(_status.IsCharging ? "charging" : "")">
+                <MudIcon Icon="@GetBatteryIcon()" Size="Size.Small" />
+                <span>@(_status.BatteryPercent >= 0 ? $"{_status.BatteryPercent}%" : "--%")</span>
+                @if (_status.IsCharging)
+                {
+                    <span class="charging-label">충전중</span>
+                }
+            </span>
+        </div>
+
+        <div class="time-display">
+            <span class="ampm-label">@(_now.Hour < 12 ? "AM" : "PM")</span>
+            <span class="time-digits">@_now.ToString("hh:mm")</span>
+            <span class="time-seconds">@_now.ToString(":ss")</span>
+        </div>
+    </section>
+
+    <!-- 하단 영역 (약 64%): 월간 달력 -->
+    <section class="calendar-section">
+        <div class="calendar-header">
+            <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft"
+                           Color="Color.Inherit"
+                           Size="Size.Small"
+                           OnClick="MovePrevMonth"
+                           aria-label="이전 달" />
+
+            <div class="calendar-title-group">
+                <span class="calendar-month-title">@_displayMonth.ToString("yyyy년 M월")</span>
+                @if (_displayMonth.Year != _today.Year || _displayMonth.Month != _today.Month)
+                {
+                    <MudButton Variant="Variant.Outlined"
+                               Size="Size.Small"
+                               Color="Color.Primary"
+                               Class="today-btn"
+                               OnClick="JumpToToday">
+                        오늘
+                    </MudButton>
+                }
+            </div>
+
+            <MudIconButton Icon="@Icons.Material.Filled.ChevronRight"
+                           Color="Color.Inherit"
+                           Size="Size.Small"
+                           OnClick="MoveNextMonth"
+                           aria-label="다음 달" />
+        </div>
+
+        <div class="calendar-weekdays">
+            @foreach (var (name, idx) in WeekdayHeaders)
+            {
+                var headerClass = idx switch
+                {
+                    0 => "weekday sun",
+                    6 => "weekday sat",
+                    _ => "weekday"
+                };
+                <div class="@headerClass">@name</div>
+            }
+        </div>
+
+        <div class="calendar-grid">
+            @foreach (var cell in _calendarCells)
+            {
+                var cellClasses = new List<string> { "day-cell" };
+                if (!cell.IsCurrentMonth) cellClasses.Add("other-month");
+                if (cell.IsToday) cellClasses.Add("today");
+                if (cell.IsSunday || cell.IsHoliday) cellClasses.Add("holiday");
+                else if (cell.IsSaturday) cellClasses.Add("saturday");
+
+                <div class="@string.Join(" ", cellClasses)">
+                    <span class="day-number">@cell.Date.Day</span>
+                </div>
+            }
+        </div>
+    </section>
+</div>
+
+@code {
+    private static readonly CultureInfo KoreanCulture = new("ko-KR");
+    private static readonly (string Name, int Index)[] WeekdayHeaders =
+    [
+        ("일", 0), ("월", 1), ("화", 2), ("수", 3), ("목", 4), ("금", 5), ("토", 6)
+    ];
+
+    private static readonly (int X, int Y)[] BurnInOffsets =
+    [
+        (0, 0), (2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1), (-1, -2), (1, -2), (2, -1)
+    ];
+
+    private sealed record CalendarCell(
+        DateOnly Date,
+        bool IsCurrentMonth,
+        bool IsToday,
+        bool IsSunday,
+        bool IsSaturday,
+        bool IsHoliday);
+
+    private readonly CancellationTokenSource _cts = new();
+    private PeriodicTimer? _timer;
+    private Task? _timerLoopTask;
+    private bool _disposed;
+
+    private DeviceStatusSnapshot _status;
+    private DateTime _now = DateTime.Now;
+    private DateOnly _today = DateOnly.FromDateTime(DateTime.Now);
+    private DateOnly _displayMonth = new(DateTime.Now.Year, DateTime.Now.Month, 1);
+
+    private List<CalendarCell> _calendarCells = [];
+    private int _cachedHolidayYear = -1;
+    private HashSet<DateOnly> _holidays = [];
+
+    private int _burnInTickSeconds;
+    private int _burnInIndex;
+    private string BurnInShiftStyle =>
+        $"--shift-x: {BurnInOffsets[_burnInIndex].X}px; --shift-y: {BurnInOffsets[_burnInIndex].Y}px;";
+
+    protected override void OnInitialized()
+    {
+        _status = DeviceInfoService.GetCurrentSnapshot();
+        _now = _status.Now;
+        _today = DateOnly.FromDateTime(_now);
+        _displayMonth = new DateOnly(_today.Year, _today.Month, 1);
+
+        DeviceInfoService.StatusChanged += OnDeviceStatusChanged;
+        RebuildCalendar();
+
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        _timerLoopTask = RunClockLoopAsync(_cts.Token);
+    }
+
+    private async Task RunClockLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (_timer is not null && await _timer.WaitForNextTickAsync(ct))
+            {
+                _now = DateTime.Now;
+                var currentDate = DateOnly.FromDateTime(_now);
+
+                if (currentDate != _today)
+                {
+                    var wasViewingCurrentMonth =
+                        _displayMonth.Year == _today.Year && _displayMonth.Month == _today.Month;
+
+                    _today = currentDate;
+                    if (wasViewingCurrentMonth)
+                    {
+                        _displayMonth = new DateOnly(_today.Year, _today.Month, 1);
+                    }
+                    RebuildCalendar();
+                }
+
+                _burnInTickSeconds++;
+                if (_burnInTickSeconds >= 120)
+                {
+                    _burnInTickSeconds = 0;
+                    _burnInIndex = (_burnInIndex + 1) % BurnInOffsets.Length;
+                }
+
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void OnDeviceStatusChanged(DeviceStatusSnapshot snapshot)
+    {
+        if (_disposed) return;
+        _status = snapshot;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void MovePrevMonth()
+    {
+        _displayMonth = _displayMonth.AddMonths(-1);
+        RebuildCalendar();
+    }
+
+    private void MoveNextMonth()
+    {
+        _displayMonth = _displayMonth.AddMonths(1);
+        RebuildCalendar();
+    }
+
+    private void JumpToToday()
+    {
+        _displayMonth = new DateOnly(_today.Year, _today.Month, 1);
+        RebuildCalendar();
+    }
+
+    private void RebuildCalendar()
+    {
+        if (_cachedHolidayYear != _displayMonth.Year)
+        {
+            _cachedHolidayYear = _displayMonth.Year;
+            _holidays = KoreanHolidayProvider.GetHolidays(_cachedHolidayYear);
+        }
+
+        var firstOfMonth = new DateOnly(_displayMonth.Year, _displayMonth.Month, 1);
+        var startOffset = (int)firstOfMonth.DayOfWeek;
+        var gridStart = firstOfMonth.AddDays(-startOffset);
+
+        var cells = new List<CalendarCell>(42);
+        for (var i = 0; i < 42; i++)
+        {
+            var date = gridStart.AddDays(i);
+            var isCurrentMonth = date.Year == _displayMonth.Year && date.Month == _displayMonth.Month;
+            var dow = date.DayOfWeek;
+
+            cells.Add(new CalendarCell(
+                Date: date,
+                IsCurrentMonth: isCurrentMonth,
+                IsToday: date == _today,
+                IsSunday: dow == DayOfWeek.Sunday,
+                IsSaturday: dow == DayOfWeek.Saturday,
+                IsHoliday: _holidays.Contains(date)));
+        }
+
+        _calendarCells = cells;
+    }
+
+    private string GetBatteryIcon()
+    {
+        if (_status.IsCharging) return Icons.Material.Filled.BatteryChargingFull;
+        if (_status.BatteryPercent >= 80) return Icons.Material.Filled.BatteryFull;
+        if (_status.BatteryPercent >= 50) return Icons.Material.Filled.Battery5Bar;
+        if (_status.BatteryPercent >= 20) return Icons.Material.Filled.Battery3Bar;
+        return Icons.Material.Filled.BatteryAlert;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        DeviceInfoService.StatusChanged -= OnDeviceStatusChanged;
+
+        await _cts.CancelAsync();
+        _timer?.Dispose();
+
+        if (_timerLoopTask is not null)
+        {
+            try
+            {
+                await _timerLoopTask;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+
+        _cts.Dispose();
+    }
+}

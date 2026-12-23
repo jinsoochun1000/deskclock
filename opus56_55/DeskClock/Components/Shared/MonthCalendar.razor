@@ -1,0 +1,203 @@
+﻿@implements IDisposable
+@inject IHolidayService Holidays
+@inject ILunarService LunarSvc
+@inject IEventRepository Repo
+
+@* 월간 캘린더. 월 이동, 날짜 변경, 데이터 변경 때만 다시 렌더링한다. *@
+<div class="cal" @ontouchstart="OnTouchStart" @ontouchend="OnTouchEnd">
+    <div class="cal-head">
+        <button class="nav" @onclick="Prev">‹</button>
+        <span class="cal-title">@(_month.Year)년 @(_month.Month)월</span>
+        <button class="nav" @onclick="Next">›</button>
+        <button class="today-btn" @onclick="GoToday">오늘</button>
+    </div>
+    <div class="cal-week">
+        <span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span>
+    </div>
+    <div class="cal-grid" style="--rows:@_rows">
+        @foreach (var d in _days)
+        {
+            <div class="cell @CellClass(d)">
+                <span class="num">@d.Date.Day</span>
+                @if (d.Label != null) { <span class="label">@d.Label</span> }
+                @if (d.LunarText != null) { <span class="lunar-s">@d.LunarText</span> }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private const int IdleSeconds = 60;
+    private const double SwipeMinPx = 60;
+
+    [Parameter] public DateOnly Today { get; set; }
+
+    private DateOnly _month;                  // 표시 중인 달의 1일
+    private DateOnly _prevToday;
+    private int _rows = 6;
+    private List<CalendarDay> _days = new();
+    private List<DDayEvent> _events = new();  // 기념일 + 사용자 휴일
+    private Timer? _idleTimer;
+    private double _startX, _startY;
+    private bool _disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _month = FirstOf(Today);
+        _prevToday = Today;
+        Build();                              // 데이터 로딩 전에도 우선 그린다
+        Repo.Changed += OnDataChanged;
+        await LoadEventsAsync();
+        Build();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_prevToday == Today) return;
+        // 자정에 날짜가 바뀌면 이번 달을 보고 있던 경우 새 달로 따라가고 오늘 강조를 갱신한다.
+        if (_month == FirstOf(_prevToday)) _month = FirstOf(Today);
+        _prevToday = Today;
+        Build();
+    }
+
+    private static DateOnly FirstOf(DateOnly d) => new(d.Year, d.Month, 1);
+
+    private async Task LoadEventsAsync()
+    {
+        var all = await Repo.GetAllAsync();
+        _events = all.Where(e => e.Kind != EventKind.DDay).ToList();
+    }
+
+    private void OnDataChanged()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(async () =>
+        {
+            await LoadEventsAsync();
+            if (_disposed) return;
+            Build();
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>표시 중인 달의 날짜 칸을 만든다. 일요일 시작, 필요한 주 수만큼.</summary>
+    private void Build()
+    {
+        var offset = (int)_month.DayOfWeek;
+        _rows = (offset + DateTime.DaysInMonth(_month.Year, _month.Month) + 6) / 7;
+        var start = _month.AddDays(-offset);
+        var list = new List<CalendarDay>(_rows * 7);
+
+        for (int i = 0; i < _rows * 7; i++)
+        {
+            var date = start.AddDays(i);
+            LunarDate? lunar = null;
+            try { lunar = LunarSvc.ToLunar(date); } catch (ArgumentOutOfRangeException) { }
+
+            bool isHoliday = false;
+            string? label = null;
+
+            if (Holidays.TryGetHoliday(date, out var h))
+            {
+                isHoliday = true;
+                label = h.IsSubstitute ? "대체공휴일" : h.Name;
+            }
+
+            var userHoliday = _events.FirstOrDefault(e => e.Kind == EventKind.UserHoliday && EventDateResolver.Matches(e, date, lunar));
+            if (userHoliday != null)
+            {
+                isHoliday = true;
+                label ??= userHoliday.Title;
+            }
+
+            if (label == null)
+            {
+                var names = _events
+                    .Where(e => e.Kind == EventKind.Anniversary && EventDateResolver.Matches(e, date, lunar))
+                    .Select(e => e.Title);
+                var joined = string.Join(", ", names);
+                if (joined.Length > 0) label = joined;
+            }
+
+            // 음력은 매월 1일과 15일만 표시
+            string? lunarText = null;
+            if (lunar is { } l && (l.Day == 1 || l.Day == 15))
+                lunarText = $"{(l.IsLeapMonth ? "윤" : "")}{l.Month}.{l.Day}";
+
+            list.Add(new CalendarDay
+            {
+                Date = date,
+                IsCurrentMonth = date.Month == _month.Month,
+                IsToday = date == Today,
+                IsHoliday = isHoliday,
+                Label = label,
+                LunarText = lunarText,
+            });
+        }
+        _days = list;
+    }
+
+    private static string CellClass(CalendarDay d)
+    {
+        var c = d.IsCurrentMonth ? "" : "other ";
+        if (d.IsHoliday || d.Date.DayOfWeek == DayOfWeek.Sunday) c += "red ";
+        else if (d.Date.DayOfWeek == DayOfWeek.Saturday) c += "blue ";
+        if (d.IsToday) c += "today";
+        return c;
+    }
+
+    // ----- 월 이동 -----
+    private void Prev() => Move(_month.AddMonths(-1));
+    private void Next() => Move(_month.AddMonths(1));
+    private void GoToday() => Move(FirstOf(Today));
+
+    private void Move(DateOnly month)
+    {
+        _month = month;
+        Build();
+        ResetIdle();
+    }
+
+    // ----- 스와이프 -----
+    private void OnTouchStart(TouchEventArgs e)
+    {
+        if (e.Touches.Length == 0) return;
+        _startX = e.Touches[0].ClientX;
+        _startY = e.Touches[0].ClientY;
+        ResetIdle();
+    }
+
+    private void OnTouchEnd(TouchEventArgs e)
+    {
+        if (e.ChangedTouches.Length == 0) return;
+        var dx = e.ChangedTouches[0].ClientX - _startX;
+        var dy = e.ChangedTouches[0].ClientY - _startY;
+        // 가로로 충분히 길고 세로보다 확실히 가로 방향일 때만 스와이프로 인정
+        if (Math.Abs(dx) >= SwipeMinPx && Math.Abs(dx) > Math.Abs(dy) * 1.5)
+            Move(_month.AddMonths(dx < 0 ? 1 : -1));
+    }
+
+    // ----- 1분 무조작 시 이번 달로 복귀 -----
+    private void ResetIdle()
+    {
+        _idleTimer?.Dispose();
+        _idleTimer = null;
+        if (_month == FirstOf(Today)) return;
+        _idleTimer = new Timer(_ => _ = InvokeAsync(ReturnToCurrent), null, IdleSeconds * 1000, Timeout.Infinite);
+    }
+
+    private void ReturnToCurrent()
+    {
+        if (_disposed || _month == FirstOf(Today)) return;
+        _month = FirstOf(Today);
+        Build();
+        StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _idleTimer?.Dispose();
+        Repo.Changed -= OnDataChanged;
+    }
+}

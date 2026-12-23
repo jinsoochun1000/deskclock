@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup Condition="'$(UnoForceSingleTFM)'=='true'">
+    <TargetFramework>net11.0-android</TargetFramework>
+    <Configuration>Debug</Configuration>
+  </PropertyGroup>
+  <PropertyGroup>
+    <IsFirstTimeProjectOpen>False</IsFirstTimeProjectOpen>
+    <ActiveDebugFramework>net11.0-windows10.0.19041.0</ActiveDebugFramework>
+    <ActiveDebugProfile>Android Emulator</ActiveDebugProfile>
+    <SelectedPlatformGroup>PhysicalDevice</SelectedPlatformGroup>
+  </PropertyGroup>
+</Project>

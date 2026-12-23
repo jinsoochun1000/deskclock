@@ -1,0 +1,275 @@
+@page "/settings"
+@inject ISettingsService SettingsSvc
+@inject IEventRepository Repo
+@inject ILunarService LunarSvc
+
+@* 설정 화면: 표시 설정, 야간 모드, D-Day·기념일, 사용자 휴일 *@
+<div class="settings theme-@_s.Theme">
+    <div class="set-top">
+        <a href="" class="back">‹ 돌아가기</a>
+        <span class="set-title">설정</span>
+    </div>
+
+    <h2>표시</h2>
+    <div class="row">
+        <span>시간제</span>
+        <span class="seg">
+            <button class="@Active(_s.Use24Hour)" @onclick="() => SetUse24(true)">24시간</button>
+            <button class="@Active(!_s.Use24Hour)" @onclick="() => SetUse24(false)">12시간</button>
+        </span>
+    </div>
+    <div class="row">
+        <label for="showsec">초 표시</label>
+        <input id="showsec" type="checkbox" @bind="_s.ShowSeconds" @bind:after="SaveSettings" />
+    </div>
+    <div class="row">
+        <span>테마</span>
+        <span class="seg">
+            <button class="@Active(_s.Theme == "dark")" @onclick='() => SetTheme("dark")'>다크</button>
+            <button class="@Active(_s.Theme == "light")" @onclick='() => SetTheme("light")'>라이트</button>
+        </span>
+    </div>
+
+    <h2>야간 모드</h2>
+    <div class="row">
+        <label for="night">지정 시간대에 화면 어둡게</label>
+        <input id="night" type="checkbox" @bind="_s.NightModeEnabled" @bind:after="SaveSettings" />
+    </div>
+    <div class="row">
+        <span>시작</span>
+        <input type="time" value="@NightStartText" @onchange="OnNightStart" disabled="@(!_s.NightModeEnabled)" />
+    </div>
+    <div class="row">
+        <span>종료</span>
+        <input type="time" value="@NightEndText" @onchange="OnNightEnd" disabled="@(!_s.NightModeEnabled)" />
+    </div>
+
+    <h2>D-Day · 기념일</h2>
+    @foreach (var e in _items)
+    {
+        <div class="item">
+            <div class="item-main" @onclick="() => Edit(e)">
+                <div class="item-title">@e.Title <small>(@(e.Kind == EventKind.DDay ? "D-Day" : "기념일"))</small></div>
+                <div class="item-sub">@Describe(e)</div>
+            </div>
+            <button class="del" @onclick="() => AskDelete(e.Id)">@(_confirmId == e.Id ? "정말 삭제" : "삭제")</button>
+        </div>
+    }
+    @if (_items.Count == 0) { <div class="empty">등록된 항목이 없습니다.</div> }
+
+    <div class="form">
+        <div class="form-title">@(_id == 0 ? "새 항목 추가" : "항목 수정")</div>
+        <div class="row"><span>이름</span><input type="text" maxlength="20" @bind="_title" placeholder="예: 생일" /></div>
+        <div class="row">
+            <span>종류</span>
+            <span class="seg">
+                <button class="@Active(_kind == EventKind.DDay)" @onclick="() => _kind = EventKind.DDay">D-Day</button>
+                <button class="@Active(_kind == EventKind.Anniversary)" @onclick="() => _kind = EventKind.Anniversary">기념일</button>
+            </span>
+        </div>
+        <div class="row">
+            <span>달력</span>
+            <span class="seg">
+                <button class="@Active(!_lunar)" @onclick="() => _lunar = false">양력</button>
+                <button class="@Active(_lunar)" @onclick="() => _lunar = true">음력</button>
+            </span>
+        </div>
+        <div class="row">
+            <label for="yearly">매년 반복</label>
+            <input id="yearly" type="checkbox" @bind="_yearly" />
+        </div>
+        <div class="row date-row">
+            <span>날짜</span>
+            <span>
+                @if (!_yearly) { <input class="num-in" type="number" @bind="_y" /><span>년</span> }
+                <input class="num-in s" type="number" @bind="_m" /><span>월</span>
+                <input class="num-in s" type="number" @bind="_d" /><span>일</span>
+            </span>
+        </div>
+        @if (_lunar)
+        {
+            <div class="row">
+                <label for="leap">윤달</label>
+                <input id="leap" type="checkbox" @bind="_leap" />
+            </div>
+        }
+        @if (_error != null) { <div class="error">@_error</div> }
+        <div class="btns">
+            <button class="primary" @onclick="SaveEventAsync">@(_id == 0 ? "추가" : "저장")</button>
+            @if (_id != 0) { <button @onclick="ResetForm">취소</button> }
+        </div>
+    </div>
+
+    <h2>사용자 휴일</h2>
+    <div class="hint">임시공휴일, 선거일 등을 등록하면 캘린더에 공휴일(빨강)로 표시됩니다.</div>
+    @foreach (var h in _holidays)
+    {
+        <div class="item">
+            <div class="item-main">
+                <div class="item-title">@h.Title</div>
+                <div class="item-sub">@(h.Year)-@(h.Month.ToString("00"))-@(h.Day.ToString("00"))</div>
+            </div>
+            <button class="del" @onclick="() => AskDelete(h.Id)">@(_confirmId == h.Id ? "정말 삭제" : "삭제")</button>
+        </div>
+    }
+    @if (_holidays.Count == 0) { <div class="empty">등록된 사용자 휴일이 없습니다.</div> }
+    <div class="form">
+        <div class="row"><span>이름</span><input type="text" maxlength="20" @bind="_hTitle" placeholder="예: 임시공휴일" /></div>
+        <div class="row"><span>날짜</span><input type="date" @bind="_hDate" /></div>
+        @if (_hError != null) { <div class="error">@_hError</div> }
+        <div class="btns"><button class="primary" @onclick="AddHolidayAsync">추가</button></div>
+    </div>
+    <div class="bottom-space"></div>
+</div>
+
+@code {
+    private AppSettings _s = new();
+    private List<DDayEvent> _items = new();
+    private List<DDayEvent> _holidays = new();
+    private int _confirmId;                       // 삭제 확인 대기 중인 항목
+
+    // D-Day/기념일 입력 폼
+    private int _id;
+    private string _title = "";
+    private EventKind _kind = EventKind.DDay;
+    private bool _lunar, _leap, _yearly;
+    private int _y, _m, _d;
+    private string? _error;
+
+    // 사용자 휴일 입력 폼
+    private string _hTitle = "";
+    private DateOnly _hDate;
+    private string? _hError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var c = SettingsSvc.Current;
+        _s = new AppSettings
+        {
+            Use24Hour = c.Use24Hour, ShowSeconds = c.ShowSeconds, Theme = c.Theme,
+            NightModeEnabled = c.NightModeEnabled, NightStart = c.NightStart, NightEnd = c.NightEnd,
+        };
+        ResetForm();
+        _hDate = DateOnly.FromDateTime(DateTime.Today);
+        await ReloadAsync();
+    }
+
+    private static string Active(bool on) => on ? "on" : "";
+
+    // ----- 표시/야간 설정 (변경 즉시 저장) -----
+    private void SaveSettings() => SettingsSvc.Save(new AppSettings
+    {
+        Use24Hour = _s.Use24Hour, ShowSeconds = _s.ShowSeconds, Theme = _s.Theme,
+        NightModeEnabled = _s.NightModeEnabled, NightStart = _s.NightStart, NightEnd = _s.NightEnd,
+    });
+
+    private void SetUse24(bool v) { _s.Use24Hour = v; SaveSettings(); }
+    private void SetTheme(string t) { _s.Theme = t; SaveSettings(); }
+
+    private string NightStartText => $"{_s.NightStart.Hours:00}:{_s.NightStart.Minutes:00}";
+    private string NightEndText => $"{_s.NightEnd.Hours:00}:{_s.NightEnd.Minutes:00}";
+
+    // type="time" 입력은 "HH:mm" 문자열로 들어온다.
+    private void OnNightStart(ChangeEventArgs e)
+    {
+        if (TimeSpan.TryParse(e.Value?.ToString(), out var t)) { _s.NightStart = t; SaveSettings(); }
+    }
+    private void OnNightEnd(ChangeEventArgs e)
+    {
+        if (TimeSpan.TryParse(e.Value?.ToString(), out var t)) { _s.NightEnd = t; SaveSettings(); }
+    }
+
+    // ----- 목록 -----
+    private async Task ReloadAsync()
+    {
+        var all = await Repo.GetAllAsync();
+        _items = all.Where(e => e.Kind != EventKind.UserHoliday).OrderBy(e => e.Kind).ThenBy(e => e.Title).ToList();
+        _holidays = all.Where(e => e.Kind == EventKind.UserHoliday)
+            .OrderBy(e => e.Year).ThenBy(e => e.Month).ThenBy(e => e.Day).ToList();
+    }
+
+    private string Describe(DDayEvent e)
+    {
+        var date = e.IsLunar
+            ? $"음력 {(e.IsLeapMonth ? "윤" : "")}{e.Month}월 {e.Day}일"
+            : $"{e.Month}월 {e.Day}일";
+        return e.IsYearly ? $"{date} · 매년" : $"{e.Year}년 {date}";
+    }
+
+    private async Task AskDelete(int id)
+    {
+        // 첫 번째 누름은 확인 상태로, 두 번째 누름에서 삭제한다.
+        if (_confirmId != id) { _confirmId = id; return; }
+        _confirmId = 0;
+        await Repo.DeleteAsync(id);
+        if (_id == id) ResetForm();
+        await ReloadAsync();
+    }
+
+    // ----- D-Day / 기념일 편집 -----
+    private void Edit(DDayEvent e)
+    {
+        _id = e.Id; _title = e.Title; _kind = e.Kind; _lunar = e.IsLunar; _leap = e.IsLeapMonth;
+        _yearly = e.IsYearly; _y = e.Year; _m = e.Month; _d = e.Day; _error = null;
+    }
+
+    private void ResetForm()
+    {
+        var t = DateTime.Today;
+        _id = 0; _title = ""; _kind = EventKind.DDay; _lunar = false; _leap = false; _yearly = false;
+        _y = t.Year; _m = t.Month; _d = t.Day; _error = null;
+    }
+
+    private async Task SaveEventAsync()
+    {
+        _error = Validate();
+        if (_error != null) return;
+
+        await Repo.SaveAsync(new DDayEvent
+        {
+            Id = _id, Title = _title.Trim(), Kind = _kind, IsLunar = _lunar,
+            IsLeapMonth = _lunar && _leap, IsYearly = _yearly,
+            Year = _yearly ? DateTime.Today.Year : _y, Month = _m, Day = _d,
+        });
+        ResetForm();
+        await ReloadAsync();
+    }
+
+    private string? Validate()
+    {
+        if (string.IsNullOrWhiteSpace(_title)) return "이름을 입력하세요.";
+        if (_m < 1 || _m > 12) return "월은 1~12 사이여야 합니다.";
+        if (_d < 1) return "일을 확인하세요.";
+
+        if (_lunar)
+        {
+            if (_d > 30) return "음력 일은 1~30 사이여야 합니다.";
+            if (!_yearly)
+            {
+                if (_y < 1901 || _y > 2050) return "음력은 1901~2050년만 지원합니다.";
+                if (LunarSvc.ToSolar(_y, _m, _d, _leap) == null) return "존재하지 않는 음력 날짜입니다.";
+            }
+            return null;
+        }
+
+        // 양력: 매년 반복이면 윤년(2/29 허용) 기준으로 검사
+        var year = _yearly ? 2024 : _y;
+        if (year < 1 || year > 9999) return "연도를 확인하세요.";
+        if (_d > DateTime.DaysInMonth(year, _m)) return "존재하지 않는 날짜입니다.";
+        return null;
+    }
+
+    // ----- 사용자 휴일 -----
+    private async Task AddHolidayAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_hTitle)) { _hError = "이름을 입력하세요."; return; }
+        _hError = null;
+        await Repo.SaveAsync(new DDayEvent
+        {
+            Title = _hTitle.Trim(), Kind = EventKind.UserHoliday, IsLunar = false, IsYearly = false,
+            Year = _hDate.Year, Month = _hDate.Month, Day = _hDate.Day,
+        });
+        _hTitle = "";
+        await ReloadAsync();
+    }
+}

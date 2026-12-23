@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- MAUI(Android ?꾩슜) ?꾨줈?앺듃??吏곸젒 李몄“?????놁쑝誘濡?MAUI 鍮꾩쓽議??쒖닔 濡쒖쭅 ?뚯씪留?留곹겕?쒕떎. -->
+    <Compile Include="..\DeskClock\Models\LunarDate.cs" Link="Linked\LunarDate.cs" />
+    <Compile Include="..\DeskClock\Models\Holiday.cs" Link="Linked\Holiday.cs" />
+    <Compile Include="..\DeskClock\Models\DDayEvent.cs" Link="Linked\DDayEvent.cs" />
+    <Compile Include="..\DeskClock\Services\EventDateResolver.cs" Link="Linked\EventDateResolver.cs" />
+    <Compile Include="..\DeskClock\Models\AppSettings.cs" Link="Linked\AppSettings.cs" />
+    <Compile Include="..\DeskClock\Services\NightMode.cs" Link="Linked\NightMode.cs" />
+    <Compile Include="..\DeskClock\Services\ILunarService.cs" Link="Linked\ILunarService.cs" />
+    <Compile Include="..\DeskClock\Services\LunarService.cs" Link="Linked\LunarService.cs" />
+    <Compile Include="..\DeskClock\Services\IHolidayService.cs" Link="Linked\IHolidayService.cs" />
+    <Compile Include="..\DeskClock\Services\HolidayService.cs" Link="Linked\HolidayService.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
+    <PackageReference Include="xunit" Version="2.*" />
+    <PackageReference Include="sqlite-net-pcl" Version="1.9.172" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.*" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,86 @@
+@implements IDisposable
+@inject IClockService ClockSvc
+@inject ISettingsService SettingsSvc
+@inject ILunarService LunarSvc
+
+@* 시계. 매초 갱신은 이 컴포넌트만 렌더링한다. *@
+<div class="clock">
+    <div class="time-row">
+        @if (!_s.Use24Hour)
+        {
+            <span class="ampm">@(_now.Hour < 12 ? "오전" : "오후")</span>
+        }
+        <span class="hm">@_hm</span>
+        @if (_s.ShowSeconds)
+        {
+            <span class="sec">@_now.ToString("ss")</span>
+        }
+    </div>
+    <div class="date">@_dateText</div>
+    <div class="lunar">@_lunarText</div>
+</div>
+
+@code {
+    private static readonly string[] DayNames = { "일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일" };
+
+    private DateTime _now;
+    private AppSettings _s = new();
+    private string _hm = "";
+    private string _dateText = "";
+    private string _lunarText = "";
+    private DateOnly _textDate;     // 날짜/음력 문자열을 만든 날짜 (날짜가 바뀔 때만 다시 계산)
+    private int _renderedMinute = -1;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        Refresh();
+        ClockSvc.Ticked += OnTick;
+        SettingsSvc.Changed += OnSettingsChanged;
+    }
+
+    /// <summary>매번 DateTime.Now를 읽어 표시값을 갱신한다.</summary>
+    private void Refresh()
+    {
+        _now = ClockSvc.Now;
+        _s = SettingsSvc.Current;
+        var h = _s.Use24Hour ? _now.Hour : (_now.Hour % 12 == 0 ? 12 : _now.Hour % 12);
+        _hm = _s.Use24Hour ? $"{h:00}:{_now.Minute:00}" : $"{h}:{_now.Minute:00}";
+
+        var today = DateOnly.FromDateTime(_now);
+        if (today != _textDate)
+        {
+            _textDate = today;
+            _dateText = $"{today.Year}년 {today.Month}월 {today.Day}일 {DayNames[(int)today.DayOfWeek]}";
+            try { _lunarText = LunarSvc.Format(LunarSvc.ToLunar(today)); }
+            catch (ArgumentOutOfRangeException) { _lunarText = ""; }
+        }
+    }
+
+    private void OnTick()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            // 초를 표시하지 않으면 분이 바뀔 때만 렌더링한다.
+            if (!SettingsSvc.Current.ShowSeconds && _renderedMinute == ClockSvc.Now.Minute) return;
+            Refresh();
+            _renderedMinute = _now.Minute;
+            StateHasChanged();
+        });
+    }
+
+    private void OnSettingsChanged()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(() => { Refresh(); StateHasChanged(); });
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ClockSvc.Ticked -= OnTick;
+        SettingsSvc.Changed -= OnSettingsChanged;
+    }
+}

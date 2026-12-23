@@ -1,0 +1,125 @@
+@page "/"
+@implements IDisposable
+@inject IClockService ClockSvc
+@inject ISettingsService SettingsSvc
+@inject IDisplayService Display
+@inject IAppLifecycleService Lifecycle
+
+@* 메인 화면: 시간(상단/좌측) + 월간 캘린더(하단/우측). 스크롤 없음. *@
+<div class="home theme-@SettingsSvc.Current.Theme">
+    <div class="shift" style="transform: translate(@(_dx)px, @(_dy)px)">
+        <section class="time-panel">
+            <div class="corner-left"><BatteryIndicator /></div>
+            <a class="gear" href="settings" aria-label="설정">
+                <svg viewBox="0 0 24 24" width="100%" height="100%"><path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" /></svg>
+            </a>
+            <Clock />
+            <DDayList Today="_today" />
+        </section>
+        <section class="cal-panel">
+            <MonthCalendar Today="_today" />
+        </section>
+    </div>
+    @if (_night)
+    {
+        @* 야간 모드: 화면 전체를 어둡게 덮는다 (터치는 통과) *@
+        <div class="night-overlay"></div>
+    }
+</div>
+
+@code {
+    private const int ShiftMin = 2, ShiftMax = 6;   // 번인 방지 이동 범위(px)
+
+    private DateOnly _today;
+    private bool _night;
+    private int _dx, _dy;
+    private int _lastMinuteKey = -1;
+    private bool _disposed;
+    private readonly Random _rnd = new();
+
+    protected override void OnInitialized()
+    {
+        _today = DateOnly.FromDateTime(ClockSvc.Now);
+        _night = EvaluateNight();
+        ClockSvc.Ticked += OnTick;
+        ClockSvc.DateChanged += OnDateChanged;
+        Lifecycle.Paused += OnPaused;
+        Lifecycle.Resumed += OnResumed;
+
+        Display.SetKeepScreenOn(true);          // 메인 화면에서만 화면 켜짐 유지
+        Display.SetNightDim(_night);
+        ClockSvc.Start();
+    }
+
+    private bool EvaluateNight() => NightMode.IsActive(SettingsSvc.Current, ClockSvc.Now.TimeOfDay);
+
+    /// <summary>매초 호출되지만 분이 바뀔 때만 번인 방지 이동과 야간 모드 판정을 한다.</summary>
+    private void OnTick()
+    {
+        if (_disposed) return;
+        var now = ClockSvc.Now;
+        var key = now.Hour * 60 + now.Minute;
+        if (key == _lastMinuteKey) return;
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            _lastMinuteKey = key;
+            Shift();
+            var night = EvaluateNight();
+            if (night != _night) { _night = night; Display.SetNightDim(night); }
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>전체 콘텐츠를 2~6px 범위에서 이전과 다른 위치로 옮긴다.</summary>
+    private void Shift()
+    {
+        int Pick() => _rnd.Next(ShiftMin, ShiftMax + 1) * (_rnd.Next(2) == 0 ? -1 : 1);
+        int nx, ny;
+        do { nx = Pick(); ny = Pick(); } while (nx == _dx && ny == _dy);
+        _dx = nx; _dy = ny;
+    }
+
+    /// <summary>자정에 호출: 날짜, 오늘 강조, D-Day를 자동 갱신한다.</summary>
+    private void OnDateChanged()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            _today = DateOnly.FromDateTime(ClockSvc.Now);
+            StateHasChanged();
+        });
+    }
+
+    // 백그라운드: 타이머 중지
+    private void OnPaused() => ClockSvc.Stop();
+
+    // 복귀: 타이머 재시작(즉시 Tick/날짜 변경 알림) 후 날짜와 야간 상태를 바로 맞춘다.
+    private void OnResumed()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            _today = DateOnly.FromDateTime(ClockSvc.Now);
+            _lastMinuteKey = -1;                // 복귀 시 분 판정을 다시 하도록
+            ClockSvc.Start();
+            _night = EvaluateNight();
+            Display.SetNightDim(_night);
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        ClockSvc.Ticked -= OnTick;
+        ClockSvc.DateChanged -= OnDateChanged;
+        Lifecycle.Paused -= OnPaused;
+        Lifecycle.Resumed -= OnResumed;
+        ClockSvc.Stop();
+        Display.SetKeepScreenOn(false);
+        Display.SetNightDim(false);
+    }
+}

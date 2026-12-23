@@ -1,0 +1,103 @@
+/* 구형 WebView 호환: CSS 중첩, :has(), 컨테이너 쿼리, 그림자, 블러, 상시 애니메이션을 사용하지 않는다.
+   크기 단위 --u 는 세로 화면에서 1vw, 가로 화면에서 1vh. */
+html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #000; color: #fff;
+  font-family: sans-serif; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+#app { height: 100%; }
+#blazor-error-ui { display: none; position: fixed; bottom: 0; left: 0; right: 0; padding: .5rem; background: #600; color: #fff; z-index: 1000; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; }
+
+/* 테마 색상 */
+.theme-dark  { --bg: #000; --fg: #f2f2f2; --dim: #8a8a8a; --red: #ff6b6b; --blue: #6aa9ff; --today-bg: #f2f2f2; --today-fg: #000; --line: #222; }
+.theme-light { --bg: #fafafa; --fg: #111; --dim: #666; --red: #d32f2f; --blue: #1565c0; --today-bg: #111; --today-fg: #fff; --line: #ddd; }
+
+/* ----- 전체 배치 (세로: 위 35% / 아래 65%) ----- */
+.home { --u: 1vw; height: 100%; background: var(--bg); color: var(--fg); position: relative; overflow: hidden; }
+.shift { height: 100%; display: flex; flex-direction: column; }
+.night-overlay { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.6); pointer-events: none; }
+.time-panel { flex: 35 1 0; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; min-height: 0; }
+.cal-panel { flex: 65 1 0; min-height: 0; overflow: hidden; }
+
+/* 가로 화면: 왼쪽 시간 / 오른쪽 캘린더 */
+@media (orientation: landscape) {
+  .home { --u: 1vh; }
+  .shift { flex-direction: row; }
+  .time-panel { flex: 45 1 0; }
+  .cal-panel { flex: 55 1 0; }
+}
+
+/* ----- 시계 ----- */
+.clock { text-align: center; }
+.time-row { white-space: nowrap; line-height: 1; }
+.hm { font-size: calc(var(--u) * 25); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.sec { font-size: calc(var(--u) * 7); color: var(--dim); margin-left: calc(var(--u) * 1); font-variant-numeric: tabular-nums; }
+.ampm { font-size: calc(var(--u) * 6); color: var(--dim); margin-right: calc(var(--u) * 1); }
+.date { font-size: calc(var(--u) * 5.2); margin-top: calc(var(--u) * 1.5); }
+.lunar { font-size: calc(var(--u) * 4.2); color: var(--dim); margin-top: calc(var(--u) * 0.5); min-height: 1.2em; }
+@media (orientation: landscape) {
+  .hm { font-size: calc(var(--u) * 24); }
+  .sec { font-size: calc(var(--u) * 7); }
+  .ampm { font-size: calc(var(--u) * 6); }
+  .date { font-size: calc(var(--u) * 5); }
+  .lunar { font-size: calc(var(--u) * 4); }
+}
+
+.dday-list { margin-top: calc(var(--u) * 1.5); text-align: center; font-size: calc(var(--u) * 3.6); color: var(--dim); }
+.dday-item { margin: 0 calc(var(--u) * 1.5); white-space: nowrap; }
+.dday-item b { color: var(--fg); }
+@media (orientation: landscape) { .dday-list { font-size: calc(var(--u) * 3.6); } }
+
+.corner-left { position: absolute; top: calc(var(--u) * 1.5); left: calc(var(--u) * 2); font-size: calc(var(--u) * 3); color: var(--dim); }
+.gear { position: absolute; top: calc(var(--u) * 1.5); right: calc(var(--u) * 2); width: calc(var(--u) * 7); height: calc(var(--u) * 7); color: var(--dim); }
+
+/* ----- 월간 캘린더 ----- */
+.cal { height: 100%; display: flex; flex-direction: column; padding: 0 calc(var(--u) * 1); box-sizing: border-box; }
+.cal-head { display: flex; align-items: center; justify-content: center; height: calc(var(--u) * 9); flex: none; }
+.cal-title { font-size: calc(var(--u) * 5.5); font-weight: 700; min-width: calc(var(--u) * 34); text-align: center; }
+.nav { font-size: calc(var(--u) * 8); width: calc(var(--u) * 10); line-height: 1; color: var(--fg); }
+.today-btn { font-size: calc(var(--u) * 3.6); margin-left: calc(var(--u) * 2); padding: calc(var(--u) * 0.8) calc(var(--u) * 2); border: 1px solid var(--dim); border-radius: calc(var(--u) * 3); color: var(--fg); }
+.cal-week { display: flex; flex: none; height: calc(var(--u) * 5); }
+.cal-week span { flex: 1 1 0; text-align: center; font-size: calc(var(--u) * 3.4); color: var(--dim); }
+.cal-week .sun { color: var(--red); }
+.cal-week .sat { color: var(--blue); }
+.cal-grid { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: repeat(7, 1fr); grid-template-rows: repeat(var(--rows), 1fr); border-top: 1px solid var(--line); }
+.cell { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; padding-top: calc(var(--u) * 0.6); box-sizing: border-box; border-bottom: 1px solid var(--line); }
+.num { display: block; width: calc(var(--u) * 7); height: calc(var(--u) * 7); line-height: calc(var(--u) * 7); text-align: center; font-size: calc(var(--u) * 4.4); border-radius: 50%; flex: none; }
+.label { max-width: 100%; font-size: calc(var(--u) * 2.3); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+.lunar-s { font-size: calc(var(--u) * 2.2); line-height: 1.2; color: var(--dim); }
+.cell.red .num, .cell.red .label { color: var(--red); }
+.cell.blue .num { color: var(--blue); }
+.cell.other { opacity: 0.3; }
+.cell.today .num { background: var(--today-bg); color: var(--today-fg); font-weight: 700; }
+
+/* ----- 설정 화면 (자체 스크롤) ----- */
+.settings { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; box-sizing: border-box; padding: 3vmin 4vmin; background: var(--bg); color: var(--fg); font-size: 4vmin; }
+.set-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2vmin; }
+.set-title { font-size: 5.5vmin; font-weight: 700; }
+.back { color: var(--dim); padding: 1.5vmin 0; }
+.settings h2 { font-size: 4.2vmin; color: var(--dim); margin: 4vmin 0 1vmin; border-bottom: 1px solid var(--line); padding-bottom: 1vmin; }
+.settings .row { display: flex; align-items: center; justify-content: space-between; min-height: 11vmin; }
+.settings input[type=checkbox] { width: 6vmin; height: 6vmin; }
+.settings input[type=text], .settings input[type=time], .settings input[type=date], .settings input[type=number] {
+  font-size: 4vmin; padding: 1.2vmin; background: transparent; color: var(--fg); border: 1px solid var(--dim); border-radius: 1.5vmin; max-width: 50vmin; box-sizing: border-box; }
+.settings input:disabled { opacity: 0.4; }
+.num-in { width: 18vmin; text-align: center; }
+.num-in.s { width: 12vmin; }
+.date-row span span { margin: 0 1vmin 0 0.5vmin; }
+.seg button { font-size: 3.8vmin; padding: 1.5vmin 3vmin; border: 1px solid var(--dim); color: var(--dim); }
+.seg button:first-child { border-radius: 1.5vmin 0 0 1.5vmin; }
+.seg button:last-child { border-radius: 0 1.5vmin 1.5vmin 0; border-left: 0; }
+.seg button.on { background: var(--today-bg); color: var(--today-fg); border-color: var(--today-bg); }
+.item { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 1.5vmin 0; }
+.item-main { flex: 1 1 auto; min-width: 0; }
+.item-title small { color: var(--dim); font-size: 3.2vmin; }
+.item-sub { color: var(--dim); font-size: 3.4vmin; }
+.del { color: var(--red); font-size: 3.6vmin; padding: 2vmin; }
+.empty, .hint { color: var(--dim); font-size: 3.4vmin; padding: 1.5vmin 0; }
+.form { margin-top: 2vmin; padding: 2vmin; border: 1px solid var(--line); border-radius: 2vmin; }
+.form-title { font-weight: 700; margin-bottom: 1vmin; }
+.error { color: var(--red); font-size: 3.6vmin; padding: 1vmin 0; }
+.btns { margin-top: 1.5vmin; }
+.btns button { font-size: 4vmin; padding: 1.8vmin 5vmin; border: 1px solid var(--dim); border-radius: 1.5vmin; margin-right: 2vmin; }
+.btns .primary { background: var(--today-bg); color: var(--today-fg); border-color: var(--today-bg); }
+.bottom-space { height: 10vmin; }

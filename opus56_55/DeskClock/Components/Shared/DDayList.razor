@@ -1,0 +1,68 @@
+@implements IDisposable
+@inject IEventRepository Repo
+@inject ILunarService LunarSvc
+
+@* 가까운 D-Day 최대 3개 *@
+@if (_items.Count > 0)
+{
+    <div class="dday-list">
+        @foreach (var it in _items)
+        {
+            <span class="dday-item"><span class="dday-title">@it.Title</span> <b>@it.Text</b></span>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public DateOnly Today { get; set; }
+
+    private record Item(string Title, string Text);
+
+    private List<DDayEvent> _events = new();
+    private List<Item> _items = new();
+    private DateOnly _builtFor;
+    private bool _disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Repo.Changed += OnDataChanged;
+        await LoadAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        // 날짜가 바뀌면(자정) D-Day 숫자를 다시 계산한다.
+        if (_builtFor != Today) Build();
+    }
+
+    private async Task LoadAsync()
+    {
+        _events = await Repo.GetAllAsync(EventKind.DDay);
+        Build();
+    }
+
+    private void Build()
+    {
+        _builtFor = Today;
+        _items = _events
+            .Select(e => (e, d: EventDateResolver.NextOccurrence(e, Today, LunarSvc)))
+            .Where(x => x.d.HasValue)
+            .Select(x => (x.e.Title, Days: x.d!.Value.DayNumber - Today.DayNumber))
+            .OrderBy(x => x.Days)
+            .Take(3)
+            .Select(x => new Item(x.Title, x.Days == 0 ? "D-Day" : $"D-{x.Days}"))
+            .ToList();
+    }
+
+    private void OnDataChanged()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(async () => { await LoadAsync(); if (!_disposed) StateHasChanged(); });
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Repo.Changed -= OnDataChanged;
+    }
+}
